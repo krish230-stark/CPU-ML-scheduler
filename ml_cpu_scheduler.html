@@ -1,0 +1,1268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ML CPU Scheduler</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;600;700;800&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #050810;
+  --surface: #0d1117;
+  --surface2: #161b27;
+  --surface3: #1e2535;
+  --border: rgba(99,179,237,0.12);
+  --accent: #63b3ed;
+  --accent2: #f6ad55;
+  --accent3: #68d391;
+  --accent4: #fc8181;
+  --accent5: #b794f4;
+  --text: #e2e8f0;
+  --text2: #718096;
+  --text3: #4a5568;
+  --glow: rgba(99,179,237,0.15);
+}
+
+* { margin:0; padding:0; box-sizing:border-box; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'JetBrains Mono', monospace;
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+/* Grid background */
+body::before {
+  content:'';
+  position:fixed; inset:0;
+  background-image:
+    linear-gradient(rgba(99,179,237,0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(99,179,237,0.03) 1px, transparent 1px);
+  background-size: 40px 40px;
+  pointer-events:none; z-index:0;
+}
+
+.app { position:relative; z-index:1; max-width:1400px; margin:0 auto; padding:24px; }
+
+/* HEADER */
+header {
+  display:flex; align-items:center; justify-content:space-between;
+  margin-bottom:32px; padding-bottom:20px;
+  border-bottom: 1px solid var(--border);
+}
+.logo {
+  display:flex; align-items:center; gap:14px;
+}
+.logo-icon {
+  width:44px; height:44px;
+  background: linear-gradient(135deg, var(--accent), var(--accent5));
+  border-radius:10px;
+  display:flex; align-items:center; justify-content:center;
+  font-size:20px;
+  box-shadow: 0 0 24px rgba(99,179,237,0.3);
+}
+.logo h1 {
+  font-family:'Syne', sans-serif;
+  font-size:1.4rem; font-weight:800;
+  letter-spacing:-0.5px;
+}
+.logo span { color:var(--accent); }
+.logo p { font-size:10px; color:var(--text2); letter-spacing:2px; text-transform:uppercase; margin-top:2px; }
+
+.header-stats {
+  display:flex; gap:20px;
+}
+.hstat {
+  text-align:right;
+}
+.hstat-val {
+  font-size:1.3rem; font-weight:700; color:var(--accent);
+  font-family:'Syne',sans-serif;
+}
+.hstat-label { font-size:9px; color:var(--text2); letter-spacing:2px; text-transform:uppercase; }
+
+/* MAIN GRID */
+.grid {
+  display:grid;
+  grid-template-columns: 340px 1fr;
+  gap:20px;
+}
+
+/* PANEL */
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius:16px;
+  padding:20px;
+  position:relative;
+  overflow:hidden;
+}
+.panel::before {
+  content:'';
+  position:absolute; top:0; left:0; right:0; height:2px;
+  background: linear-gradient(90deg, var(--accent), var(--accent5), transparent);
+  border-radius:16px 16px 0 0;
+}
+.panel-title {
+  font-family:'Syne',sans-serif;
+  font-size:11px; font-weight:700;
+  letter-spacing:3px; text-transform:uppercase;
+  color:var(--text2); margin-bottom:18px;
+  display:flex; align-items:center; gap:8px;
+}
+.panel-title .dot {
+  width:6px; height:6px; border-radius:50%;
+  background:var(--accent); box-shadow:0 0 8px var(--accent);
+  animation:pulse 2s infinite;
+}
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+/* FORM CONTROLS */
+.form-group { margin-bottom:14px; }
+.form-label {
+  font-size:9px; letter-spacing:2px; text-transform:uppercase;
+  color:var(--text2); display:block; margin-bottom:6px;
+}
+.form-input, .form-select {
+  width:100%;
+  background:var(--surface2);
+  border:1px solid var(--border);
+  border-radius:8px;
+  color:var(--text);
+  padding:9px 12px;
+  font-family:'JetBrains Mono',monospace;
+  font-size:12px;
+  outline:none;
+  transition:border-color 0.2s;
+}
+.form-input:focus, .form-select:focus { border-color:var(--accent); }
+.form-select option { background:var(--surface2); }
+
+.form-row { display:flex; gap:10px; }
+.form-row .form-group { flex:1; }
+
+.btn {
+  width:100%; padding:11px;
+  border:none; border-radius:8px;
+  font-family:'JetBrains Mono',monospace;
+  font-size:11px; font-weight:700;
+  letter-spacing:2px; text-transform:uppercase;
+  cursor:pointer; transition:all 0.2s;
+}
+.btn-primary {
+  background: linear-gradient(135deg, var(--accent), #4299e1);
+  color:#050810;
+  box-shadow:0 4px 20px rgba(99,179,237,0.3);
+}
+.btn-primary:hover { transform:translateY(-1px); box-shadow:0 6px 28px rgba(99,179,237,0.45); }
+.btn-secondary {
+  background:var(--surface2); color:var(--text2);
+  border:1px solid var(--border);
+  margin-top:8px;
+}
+.btn-secondary:hover { border-color:var(--accent); color:var(--accent); }
+.btn-danger {
+  background: rgba(252,129,129,0.1);
+  color:var(--accent4); border:1px solid rgba(252,129,129,0.2);
+  margin-top:8px;
+}
+.btn-danger:hover { background:rgba(252,129,129,0.2); }
+
+/* PROCESS LIST */
+.proc-list { margin-top:16px; max-height:220px; overflow-y:auto; }
+.proc-list::-webkit-scrollbar { width:4px; }
+.proc-list::-webkit-scrollbar-track { background:transparent; }
+.proc-list::-webkit-scrollbar-thumb { background:var(--border); border-radius:2px; }
+
+.proc-item {
+  display:flex; align-items:center; gap:10px;
+  padding:8px 10px; border-radius:8px;
+  background:var(--surface2); margin-bottom:6px;
+  border:1px solid transparent;
+  transition:border-color 0.2s;
+  animation:slideIn 0.3s ease;
+}
+@keyframes slideIn { from{opacity:0;transform:translateX(-10px)} to{opacity:1;transform:translateX(0)} }
+.proc-item:hover { border-color:var(--border); }
+.proc-color {
+  width:8px; height:8px; border-radius:50%;
+  flex-shrink:0;
+}
+.proc-info { flex:1; min-width:0; }
+.proc-name { font-size:11px; font-weight:700; color:var(--text); }
+.proc-meta { font-size:9px; color:var(--text2); margin-top:1px; }
+.proc-remove {
+  background:none; border:none; color:var(--text3);
+  cursor:pointer; font-size:14px; padding:2px 4px;
+  transition:color 0.2s; line-height:1;
+}
+.proc-remove:hover { color:var(--accent4); }
+
+/* RIGHT COLUMN */
+.right-col { display:flex; flex-direction:column; gap:20px; }
+
+/* GANTT CHART */
+.gantt-wrap {
+  overflow-x:auto;
+  padding-bottom:8px;
+}
+.gantt-wrap::-webkit-scrollbar { height:4px; }
+.gantt-wrap::-webkit-scrollbar-track { background:transparent; }
+.gantt-wrap::-webkit-scrollbar-thumb { background:var(--border); border-radius:2px; }
+
+.gantt-chart {
+  display:flex;
+  align-items:stretch;
+  min-height:54px;
+  gap:2px;
+  min-width:600px;
+}
+.gantt-bar {
+  display:flex; flex-direction:column;
+  align-items:center; justify-content:center;
+  border-radius:6px;
+  padding:4px 6px;
+  min-width:32px;
+  position:relative;
+  cursor:default;
+  transition:filter 0.2s;
+  font-size:10px; font-weight:700;
+  color:rgba(5,8,16,0.9);
+  overflow:hidden;
+}
+.gantt-bar::after {
+  content:'';
+  position:absolute; inset:0;
+  background:rgba(255,255,255,0.08);
+}
+.gantt-bar:hover { filter:brightness(1.15); }
+.gantt-bar span { position:relative; z-index:1; }
+.gantt-bar .bar-time {
+  font-size:8px; opacity:0.7; margin-top:2px;
+}
+.gantt-idle {
+  background:var(--surface3) !important;
+  color:var(--text3) !important;
+}
+.gantt-timeline {
+  display:flex; gap:2px; margin-top:6px;
+  min-width:600px;
+}
+.gantt-tick {
+  font-size:9px; color:var(--text3);
+  text-align:center;
+  flex-shrink:0;
+}
+
+/* ML PREDICTION PANEL */
+.ml-grid {
+  display:grid; grid-template-columns:1fr 1fr; gap:12px;
+}
+.ml-card {
+  background:var(--surface2);
+  border:1px solid var(--border);
+  border-radius:10px; padding:14px;
+}
+.ml-card-title {
+  font-size:9px; letter-spacing:2px; text-transform:uppercase;
+  color:var(--text2); margin-bottom:10px;
+}
+.ml-pred-row {
+  display:flex; align-items:center; gap:8px; margin-bottom:7px;
+}
+.ml-pred-name { font-size:10px; color:var(--text); min-width:55px; }
+.ml-pred-bar-wrap { flex:1; height:6px; background:var(--surface3); border-radius:3px; overflow:hidden; }
+.ml-pred-bar { height:100%; border-radius:3px; transition:width 0.6s cubic-bezier(.4,0,.2,1); }
+.ml-pred-val { font-size:10px; color:var(--accent); min-width:32px; text-align:right; }
+
+/* METRICS GRID */
+.metrics-grid {
+  display:grid; grid-template-columns:repeat(4,1fr); gap:12px;
+}
+.metric-card {
+  background:var(--surface2);
+  border:1px solid var(--border);
+  border-radius:10px; padding:14px;
+  position:relative; overflow:hidden;
+}
+.metric-card::before {
+  content:'';
+  position:absolute; bottom:0; left:0; right:0; height:2px;
+}
+.metric-card.blue::before { background:var(--accent); }
+.metric-card.orange::before { background:var(--accent2); }
+.metric-card.green::before { background:var(--accent3); }
+.metric-card.purple::before { background:var(--accent5); }
+
+.metric-val {
+  font-family:'Syne',sans-serif;
+  font-size:1.6rem; font-weight:800;
+  margin-bottom:2px;
+}
+.metric-card.blue .metric-val { color:var(--accent); }
+.metric-card.orange .metric-val { color:var(--accent2); }
+.metric-card.green .metric-val { color:var(--accent3); }
+.metric-card.purple .metric-val { color:var(--accent5); }
+.metric-label { font-size:9px; color:var(--text2); letter-spacing:1.5px; text-transform:uppercase; }
+.metric-sub { font-size:9px; color:var(--text3); margin-top:4px; }
+
+/* COMPARISON TABLE */
+.compare-table { width:100%; border-collapse:collapse; font-size:11px; }
+.compare-table th {
+  text-align:left; padding:8px 10px;
+  font-size:9px; letter-spacing:2px; text-transform:uppercase;
+  color:var(--text2); border-bottom:1px solid var(--border);
+}
+.compare-table td { padding:9px 10px; border-bottom:1px solid rgba(99,179,237,0.05); }
+.compare-table tr:hover td { background:var(--surface2); }
+.compare-table .best { color:var(--accent3); font-weight:700; }
+.compare-table .worst { color:var(--accent4); }
+
+/* ALGO BADGE */
+.algo-badge {
+  display:inline-block; padding:2px 8px;
+  border-radius:4px; font-size:9px; font-weight:700;
+  letter-spacing:1px; text-transform:uppercase;
+}
+
+/* TRAINING LOG */
+.log-area {
+  background:var(--surface2);
+  border:1px solid var(--border);
+  border-radius:10px; padding:14px;
+  height:120px; overflow-y:auto;
+  font-size:10px; line-height:1.8;
+}
+.log-area::-webkit-scrollbar { width:3px; }
+.log-area::-webkit-scrollbar-thumb { background:var(--border); }
+.log-line { margin-bottom:2px; }
+.log-line .ts { color:var(--text3); }
+.log-line .msg-ok { color:var(--accent3); }
+.log-line .msg-info { color:var(--accent); }
+.log-line .msg-warn { color:var(--accent2); }
+
+/* PROCESS TABLE */
+.proc-table { width:100%; border-collapse:collapse; font-size:11px; }
+.proc-table th {
+  text-align:left; padding:8px 10px;
+  font-size:9px; letter-spacing:2px; text-transform:uppercase;
+  color:var(--text2); border-bottom:1px solid var(--border);
+}
+.proc-table td { padding:8px 10px; border-bottom:1px solid rgba(99,179,237,0.05); }
+.proc-table tr.running td { background:rgba(99,179,237,0.06); }
+
+/* Loader */
+.loader {
+  display:inline-block; width:10px; height:10px;
+  border:2px solid var(--border); border-top-color:var(--accent);
+  border-radius:50%; animation:spin 0.8s linear infinite;
+}
+@keyframes spin { to{transform:rotate(360deg)} }
+
+/* Tabs */
+.tabs { display:flex; gap:4px; margin-bottom:16px; }
+.tab {
+  padding:7px 14px; border-radius:6px;
+  font-size:10px; letter-spacing:1.5px; text-transform:uppercase;
+  cursor:pointer; border:1px solid transparent;
+  background:transparent; color:var(--text2);
+  font-family:'JetBrains Mono',monospace;
+  transition:all 0.2s;
+}
+.tab.active { background:var(--surface2); border-color:var(--border); color:var(--accent); }
+.tab:hover:not(.active) { color:var(--text); }
+.tab-content { display:none; }
+.tab-content.active { display:block; }
+
+/* Algorithm toggle */
+.algo-group { display:flex; flex-direction:column; gap:6px; margin-bottom:14px; }
+.algo-check {
+  display:flex; align-items:center; gap:8px;
+  padding:7px 10px; border-radius:7px;
+  border:1px solid var(--border); background:var(--surface2);
+  cursor:pointer; transition:all 0.15s;
+}
+.algo-check:hover { border-color:var(--accent); }
+.algo-check input[type=checkbox] { accent-color:var(--accent); width:13px; height:13px; cursor:pointer; }
+.algo-check label { font-size:10px; cursor:pointer; flex:1; }
+.algo-check .algo-tag {
+  font-size:8px; padding:1px 6px; border-radius:3px;
+  letter-spacing:1px; text-transform:uppercase; font-weight:700;
+}
+
+/* Slider */
+.slider-wrap { display:flex; align-items:center; gap:10px; }
+.slider-wrap input[type=range] {
+  flex:1; accent-color:var(--accent); height:4px;
+}
+.slider-val { font-size:11px; color:var(--accent); min-width:28px; text-align:right; }
+
+/* Empty state */
+.empty-state {
+  text-align:center; padding:40px 20px;
+  color:var(--text3); font-size:11px;
+}
+.empty-state .icon { font-size:32px; margin-bottom:10px; opacity:0.4; }
+
+/* Responsive */
+@media(max-width:1000px) {
+  .grid { grid-template-columns:1fr; }
+  .metrics-grid { grid-template-columns:repeat(2,1fr); }
+  .ml-grid { grid-template-columns:1fr; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- HEADER -->
+  <header>
+    <div class="logo">
+      <div class="logo-icon">⚡</div>
+      <div>
+        <h1>ML<span>Sched</span></h1>
+        <p>Intelligent CPU Scheduler</p>
+      </div>
+    </div>
+    <div class="header-stats">
+      <div class="hstat">
+        <div class="hstat-val" id="hThroughput">—</div>
+        <div class="hstat-label">Throughput</div>
+      </div>
+      <div class="hstat">
+        <div class="hstat-val" id="hEfficiency">—</div>
+        <div class="hstat-label">CPU Util.</div>
+      </div>
+      <div class="hstat">
+        <div class="hstat-val" id="hMLAcc">—</div>
+        <div class="hstat-label">ML Accuracy</div>
+      </div>
+    </div>
+  </header>
+
+  <div class="grid">
+
+    <!-- LEFT PANEL: Controls -->
+    <div style="display:flex;flex-direction:column;gap:16px;">
+
+      <!-- Add Process -->
+      <div class="panel">
+        <div class="panel-title"><span class="dot"></span>Process Configuration</div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">Process Name</label>
+            <input class="form-input" id="procName" value="P1" placeholder="P1">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Priority</label>
+            <input class="form-input" id="procPrio" type="number" value="1" min="1" max="10">
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">Arrival Time</label>
+            <input class="form-input" id="procArrival" type="number" value="0" min="0">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Burst Time</label>
+            <input class="form-input" id="procBurst" type="number" value="6" min="1">
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Process Type</label>
+          <select class="form-select" id="procType">
+            <option value="cpu">CPU-Bound</option>
+            <option value="io">I/O-Bound</option>
+            <option value="mixed">Mixed</option>
+            <option value="realtime">Real-Time</option>
+          </select>
+        </div>
+
+        <button class="btn btn-primary" onclick="addProcess()">+ Add Process</button>
+        <button class="btn btn-secondary" onclick="addRandomProcesses()">⚡ Add Random Batch (5)</button>
+
+        <!-- Process List -->
+        <div class="proc-list" id="procList">
+          <div class="empty-state" id="procEmpty">
+            <div class="icon">📋</div>
+            No processes added yet
+          </div>
+        </div>
+      </div>
+
+      <!-- Scheduler Config -->
+      <div class="panel">
+        <div class="panel-title"><span class="dot"></span>Scheduler Settings</div>
+
+        <div class="form-group">
+          <label class="form-label">ML Prediction Model</label>
+          <select class="form-select" id="mlModel">
+            <option value="ewma">EWMA (Exponential Weighted Moving Avg)</option>
+            <option value="linear">Linear Regression</option>
+            <option value="adaptive">Adaptive Neural (Multilayer)</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Alpha (Learning Rate)</label>
+          <div class="slider-wrap">
+            <input type="range" min="1" max="9" value="5" id="alphaSlider"
+              oninput="document.getElementById('alphaVal').textContent=(this.value/10).toFixed(1)">
+            <span class="slider-val" id="alphaVal">0.5</span>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Time Quantum (Round Robin)</label>
+          <div class="slider-wrap">
+            <input type="range" min="1" max="20" value="4" id="quantumSlider"
+              oninput="document.getElementById('quantumVal').textContent=this.value">
+            <span class="slider-val" id="quantumVal">4</span>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Compare Algorithms</label>
+          <div class="algo-group">
+            <div class="algo-check">
+              <input type="checkbox" id="chkML" checked>
+              <label for="chkML">ML Predictive (Proposed)</label>
+              <span class="algo-tag" style="background:rgba(99,179,237,0.15);color:var(--accent)">NEW</span>
+            </div>
+            <div class="algo-check">
+              <input type="checkbox" id="chkFCFS" checked>
+              <label for="chkFCFS">FCFS</label>
+              <span class="algo-tag" style="background:rgba(113,128,150,0.15);color:var(--text2)">BASE</span>
+            </div>
+            <div class="algo-check">
+              <input type="checkbox" id="chkSJF" checked>
+              <label for="chkSJF">SJF (Non-Preemptive)</label>
+              <span class="algo-tag" style="background:rgba(113,128,150,0.15);color:var(--text2)">BASE</span>
+            </div>
+            <div class="algo-check">
+              <input type="checkbox" id="chkRR" checked>
+              <label for="chkRR">Round Robin</label>
+              <span class="algo-tag" style="background:rgba(113,128,150,0.15);color:var(--text2)">BASE</span>
+            </div>
+            <div class="algo-check">
+              <input type="checkbox" id="chkPrio" checked>
+              <label for="chkPrio">Priority Scheduling</label>
+              <span class="algo-tag" style="background:rgba(113,128,150,0.15);color:var(--text2)">BASE</span>
+            </div>
+          </div>
+        </div>
+
+        <button class="btn btn-primary" onclick="runScheduler()" id="runBtn">▶ Run Simulation</button>
+        <button class="btn btn-danger" onclick="resetAll()">↺ Reset All</button>
+      </div>
+    </div>
+
+    <!-- RIGHT COLUMN -->
+    <div class="right-col">
+
+      <!-- Tabs -->
+      <div class="panel" style="padding-bottom:16px;">
+        <div class="tabs">
+          <button class="tab active" onclick="switchTab('gantt',this)">Gantt Chart</button>
+          <button class="tab" onclick="switchTab('ml',this)">ML Predictions</button>
+          <button class="tab" onclick="switchTab('compare',this)">Algorithm Comparison</button>
+          <button class="tab" onclick="switchTab('table',this)">Process Table</button>
+        </div>
+
+        <!-- GANTT TAB -->
+        <div class="tab-content active" id="tab-gantt">
+          <div class="panel-title"><span class="dot"></span>Gantt Chart — <span id="ganttAlgoLabel" style="color:var(--accent)">ML Predictive Scheduler</span></div>
+          <div id="ganttWrap">
+            <div class="empty-state">
+              <div class="icon">📊</div>
+              Add processes and run simulation to see Gantt chart
+            </div>
+          </div>
+        </div>
+
+        <!-- ML PREDICTIONS TAB -->
+        <div class="tab-content" id="tab-ml">
+          <div class="panel-title"><span class="dot"></span>ML Model — Burst Time Predictions</div>
+          <div class="ml-grid" id="mlPredGrid">
+            <div class="empty-state" style="grid-column:1/-1">
+              <div class="icon">🤖</div>
+              Run simulation to see ML predictions
+            </div>
+          </div>
+          <div style="margin-top:16px;">
+            <div class="panel-title" style="margin-bottom:8px;"><span class="dot"></span>Training Log</div>
+            <div class="log-area" id="trainLog">
+              <div class="log-line"><span class="ts">[00:00]</span> <span class="msg-info">ML Scheduler initialized</span></div>
+              <div class="log-line"><span class="ts">[00:00]</span> <span class="msg-info">Waiting for process data...</span></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- COMPARE TAB -->
+        <div class="tab-content" id="tab-compare">
+          <div class="panel-title"><span class="dot"></span>Algorithm Performance Comparison</div>
+          <div id="compareContent">
+            <div class="empty-state">
+              <div class="icon">⚖️</div>
+              Run simulation to compare algorithms
+            </div>
+          </div>
+        </div>
+
+        <!-- PROCESS TABLE TAB -->
+        <div class="tab-content" id="tab-table">
+          <div class="panel-title"><span class="dot"></span>Process Details — ML Scheduler</div>
+          <div id="procTableWrap">
+            <div class="empty-state">
+              <div class="icon">📋</div>
+              Run simulation to see process details
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- METRICS -->
+      <div class="metrics-grid" id="metricsGrid">
+        <div class="metric-card blue">
+          <div class="metric-val" id="mAvgWait">—</div>
+          <div class="metric-label">Avg Waiting Time</div>
+          <div class="metric-sub">milliseconds</div>
+        </div>
+        <div class="metric-card orange">
+          <div class="metric-val" id="mAvgTurn">—</div>
+          <div class="metric-label">Avg Turnaround</div>
+          <div class="metric-sub">milliseconds</div>
+        </div>
+        <div class="metric-card green">
+          <div class="metric-val" id="mAvgResp">—</div>
+          <div class="metric-label">Avg Response</div>
+          <div class="metric-sub">milliseconds</div>
+        </div>
+        <div class="metric-card purple">
+          <div class="metric-val" id="mCpuUtil">—</div>
+          <div class="metric-label">CPU Utilization</div>
+          <div class="metric-sub">efficiency %</div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+// ══════════════════════════════════════════════════════════
+//  ML CPU SCHEDULER — Core Engine
+// ══════════════════════════════════════════════════════════
+
+const COLORS = [
+  '#63b3ed','#f6ad55','#68d391','#fc8181','#b794f4',
+  '#76e4f7','#fbd38d','#9ae6b4','#feb2b2','#d6bcfa',
+  '#4299e1','#ed8936','#48bb78','#f56565','#9f7aea'
+];
+
+let processes = [];
+let procCounter = 1;
+let simResults = null;
+let logLines = [];
+
+// ── ML Model State ─────────────────────────────────────
+class MLPredictor {
+  constructor() {
+    this.history = {};      // pid → [burst times]
+    this.predictions = {};  // pid → predicted next burst
+    this.errors = {};       // pid → MAE
+    this.weights = {};      // for linear regression
+  }
+
+  // EWMA prediction
+  ewma(pid, actualBurst, alpha) {
+    if (!this.history[pid]) {
+      this.history[pid] = [];
+      this.predictions[pid] = actualBurst;
+    }
+    const prev = this.predictions[pid];
+    const next = alpha * actualBurst + (1 - alpha) * prev;
+    this.history[pid].push(actualBurst);
+    const err = Math.abs(actualBurst - prev);
+    this.errors[pid] = this.errors[pid] ? (this.errors[pid] * 0.7 + err * 0.3) : err;
+    this.predictions[pid] = next;
+    return next;
+  }
+
+  // Simple linear regression on history
+  linearRegression(pid, actualBurst) {
+    if (!this.history[pid]) this.history[pid] = [];
+    this.history[pid].push(actualBurst);
+    const h = this.history[pid];
+    if (h.length < 2) { this.predictions[pid] = actualBurst; return actualBurst; }
+    const n = h.length;
+    const xMean = (n - 1) / 2;
+    const yMean = h.reduce((a,b)=>a+b,0)/n;
+    let num=0, den=0;
+    h.forEach((y,x) => { num+=(x-xMean)*(y-yMean); den+=(x-xMean)**2; });
+    const slope = den ? num/den : 0;
+    const intercept = yMean - slope*xMean;
+    const pred = Math.max(1, intercept + slope*n);
+    const err = Math.abs(actualBurst - (this.predictions[pid]||actualBurst));
+    this.errors[pid] = this.errors[pid] ? (this.errors[pid]*0.7+err*0.3) : err;
+    this.predictions[pid] = pred;
+    return pred;
+  }
+
+  // Adaptive: blends EWMA + linear + recency bias
+  adaptive(pid, actualBurst, alpha) {
+    if (!this.history[pid]) this.history[pid] = [];
+    const h = this.history[pid];
+    const ewmaPred = this.ewmaRaw(pid, actualBurst, alpha);
+    const linPred  = h.length >= 2 ? this.linRaw(h, actualBurst) : actualBurst;
+    // Recency bias: weight recent more
+    const recency = h.length > 0 ? h[h.length-1] : actualBurst;
+    const blended = 0.45*ewmaPred + 0.35*linPred + 0.20*recency;
+    h.push(actualBurst);
+    const err = Math.abs(actualBurst - (this.predictions[pid]||actualBurst));
+    this.errors[pid] = this.errors[pid] ? (this.errors[pid]*0.7+err*0.3) : err;
+    this.predictions[pid] = Math.max(1, blended);
+    return this.predictions[pid];
+  }
+
+  ewmaRaw(pid, val, alpha) {
+    const prev = this.predictions[pid] || val;
+    return alpha*val + (1-alpha)*prev;
+  }
+
+  linRaw(h, newVal) {
+    const arr = [...h, newVal];
+    const n=arr.length, xMean=(n-1)/2;
+    const yMean=arr.reduce((a,b)=>a+b,0)/n;
+    let num=0,den=0;
+    arr.forEach((y,x)=>{num+=(x-xMean)*(y-yMean);den+=(x-xMean)**2;});
+    const slope=den?num/den:0;
+    return Math.max(1, yMean-slope*xMean + slope*n);
+  }
+
+  predict(pid, actualBurst, modelType, alpha) {
+    switch(modelType) {
+      case 'ewma':   return this.ewma(pid, actualBurst, alpha);
+      case 'linear': return this.linearRegression(pid, actualBurst);
+      case 'adaptive': return this.adaptive(pid, actualBurst, alpha);
+      default: return this.ewma(pid, actualBurst, alpha);
+    }
+  }
+
+  accuracy() {
+    const errs = Object.values(this.errors);
+    if (!errs.length) return 100;
+    const avgErr = errs.reduce((a,b)=>a+b,0)/errs.length;
+    const avgBurst = processes.reduce((a,p)=>a+p.burst,0)/Math.max(processes.length,1);
+    return Math.max(0, Math.min(100, 100 - (avgErr/Math.max(avgBurst,1))*100));
+  }
+}
+
+const mlModel = new MLPredictor();
+
+// ── Add / Remove Processes ──────────────────────────────
+function addProcess() {
+  const name = document.getElementById('procName').value.trim() || `P${procCounter}`;
+  const burst = parseInt(document.getElementById('procBurst').value) || 6;
+  const arrival = parseInt(document.getElementById('procArrival').value) || 0;
+  const priority = parseInt(document.getElementById('procPrio').value) || 1;
+  const type = document.getElementById('procType').value;
+
+  const proc = {
+    id: procCounter++,
+    name, burst, arrival, priority, type,
+    color: COLORS[(processes.length) % COLORS.length],
+    // Simulate historical burst times for ML training
+    history: generateHistory(burst, type)
+  };
+  processes.push(proc);
+
+  // Auto-increment name
+  const match = name.match(/^([A-Za-z]+)(\d+)$/);
+  if (match) document.getElementById('procName').value = match[1]+(parseInt(match[2])+1);
+  document.getElementById('procArrival').value = arrival;
+
+  renderProcList();
+  addLog(`Process ${name} added [burst=${burst}, arr=${arrival}, prio=${priority}]`, 'ok');
+}
+
+function generateHistory(baseBurst, type) {
+  const h = [];
+  for (let i=0;i<5;i++) {
+    let noise;
+    if (type==='cpu') noise = (Math.random()-0.5)*baseBurst*0.2;
+    else if (type==='io') noise = (Math.random()-0.5)*baseBurst*0.6;
+    else if (type==='realtime') noise = (Math.random()-0.5)*baseBurst*0.05;
+    else noise = (Math.random()-0.5)*baseBurst*0.35;
+    h.push(Math.max(1, Math.round(baseBurst + noise)));
+  }
+  return h;
+}
+
+function addRandomProcesses() {
+  const types = ['cpu','io','mixed','realtime'];
+  const names = ['Chrome','Vim','GCC','Node','Python','Rust','Java','Bash','FFmpeg','MySQL'];
+  for (let i=0;i<5;i++) {
+    const burst = Math.floor(Math.random()*14)+2;
+    const type = types[Math.floor(Math.random()*types.length)];
+    processes.push({
+      id: procCounter++,
+      name: names[Math.floor(Math.random()*names.length)] + procCounter,
+      burst, arrival: Math.floor(Math.random()*8),
+      priority: Math.floor(Math.random()*8)+1,
+      type, color: COLORS[(processes.length)%COLORS.length],
+      history: generateHistory(burst, type)
+    });
+  }
+  renderProcList();
+  addLog(`Added 5 random processes`, 'info');
+}
+
+function removeProcess(id) {
+  processes = processes.filter(p=>p.id!==id);
+  renderProcList();
+}
+
+function renderProcList() {
+  const el = document.getElementById('procList');
+  const empty = document.getElementById('procEmpty');
+  if (processes.length===0) {
+    el.innerHTML=''; el.appendChild(empty); empty.style.display='block'; return;
+  }
+  empty.style.display='none';
+  el.innerHTML = processes.map(p=>`
+    <div class="proc-item">
+      <div class="proc-color" style="background:${p.color};box-shadow:0 0 6px ${p.color}55"></div>
+      <div class="proc-info">
+        <div class="proc-name">${p.name}</div>
+        <div class="proc-meta">burst:${p.burst} | arr:${p.arrival} | prio:${p.priority} | ${p.type}</div>
+      </div>
+      <button class="proc-remove" onclick="removeProcess(${p.id})">×</button>
+    </div>
+  `).join('');
+}
+
+// ── Scheduling Algorithms ───────────────────────────────
+
+function fcfs(procs) {
+  const ps = [...procs].sort((a,b)=>a.arrival-b.arrival);
+  let time=0; const gantt=[], results=[];
+  ps.forEach(p=>{
+    if(time<p.arrival) { gantt.push({name:'IDLE',start:time,end:p.arrival,color:'#1e2535',idle:true}); time=p.arrival; }
+    const wait=time-p.arrival;
+    const start=time;
+    gantt.push({name:p.name,start,end:time+p.burst,color:p.color,pid:p.id});
+    time+=p.burst;
+    results.push({...p,wait,response:wait,turnaround:time-p.arrival,completion:time,startTime:start});
+  });
+  return {gantt,results};
+}
+
+function sjf(procs) {
+  const ps = procs.map(p=>({...p,remaining:p.burst,done:false}));
+  let time=0; const gantt=[], results=[], resMap={};
+  let total=ps.reduce((s,p)=>s+p.burst,0);
+  const maxTime = time + total + ps.reduce((m,p)=>Math.max(m,p.arrival),0) + 10;
+  while(ps.some(p=>!p.done) && time<maxTime) {
+    const avail = ps.filter(p=>!p.done && p.arrival<=time).sort((a,b)=>a.burst-b.burst);
+    if(!avail.length) { time++; continue; }
+    const p = avail[0];
+    if(!resMap[p.id]) resMap[p.id]=time;
+    gantt.push({name:p.name,start:time,end:time+p.burst,color:p.color,pid:p.id});
+    time+=p.burst; p.done=true;
+    results.push({...p,wait:time-p.burst-p.arrival,response:resMap[p.id]-p.arrival,
+      turnaround:time-p.arrival,completion:time,startTime:resMap[p.id]});
+  }
+  return {gantt,results};
+}
+
+function roundRobin(procs, quantum) {
+  const ps = procs.map(p=>({...p,remaining:p.burst,firstRun:-1,done:false}));
+  ps.sort((a,b)=>a.arrival-b.arrival);
+  let time=0; const gantt=[], results=[];
+  const queue=[]; let i=0;
+  if(ps.length) { queue.push(ps[0]); i=1; }
+  let safety=0;
+  while(queue.length && safety++<10000) {
+    const p=queue.shift();
+    if(p.firstRun===-1) p.firstRun=time;
+    const run=Math.min(quantum,p.remaining);
+    gantt.push({name:p.name,start:time,end:time+run,color:p.color,pid:p.id});
+    time+=run; p.remaining-=run;
+    // Add newly arrived
+    while(i<ps.length && ps[i].arrival<=time) { queue.push(ps[i++]); }
+    if(p.remaining>0) queue.push(p);
+    else {
+      p.done=true;
+      results.push({...p,wait:time-p.burst-p.arrival,response:p.firstRun-p.arrival,
+        turnaround:time-p.arrival,completion:time,startTime:p.firstRun});
+    }
+  }
+  return {gantt,results};
+}
+
+function prioritySched(procs) {
+  const ps = procs.map(p=>({...p,done:false}));
+  let time=0; const gantt=[], results=[], resMap={};
+  let safety=0;
+  while(ps.some(p=>!p.done) && safety++<10000) {
+    const avail=ps.filter(p=>!p.done&&p.arrival<=time).sort((a,b)=>b.priority-a.priority);
+    if(!avail.length){time++;continue;}
+    const p=avail[0];
+    if(!resMap[p.id]) resMap[p.id]=time;
+    gantt.push({name:p.name,start:time,end:time+p.burst,color:p.color,pid:p.id});
+    time+=p.burst; p.done=true;
+    results.push({...p,wait:time-p.burst-p.arrival,response:resMap[p.id]-p.arrival,
+      turnaround:time-p.arrival,completion:time,startTime:resMap[p.id]});
+  }
+  return {gantt,results};
+}
+
+function mlScheduler(procs, modelType, alpha) {
+  // Train on history first
+  const predictor = new MLPredictor();
+  const ps = procs.map(p=>{
+    let pred = p.burst;
+    p.history.forEach(h => { pred = predictor.predict(p.id, h, modelType, alpha); });
+    return {...p, predictedBurst: pred, remaining: pred, actualBurst: p.burst, done: false};
+  });
+
+  // Schedule by predicted burst (ML-SJF)
+  let time=0; const gantt=[], results=[], resMap={}, logs=[];
+  logs.push({t:0, msg:`Model: ${modelType} | Alpha: ${alpha.toFixed(1)}`, type:'info'});
+
+  let safety=0;
+  while(ps.some(p=>!p.done) && safety++<10000) {
+    const avail=ps.filter(p=>!p.done&&p.arrival<=time)
+      .sort((a,b)=>a.predictedBurst-b.predictedBurst);
+    if(!avail.length){time++;continue;}
+    const p=avail[0];
+    if(!resMap[p.id]) {
+      resMap[p.id]=time;
+      logs.push({t:time,msg:`Scheduling ${p.name}: predicted=${p.predictedBurst.toFixed(1)}, actual=${p.actualBurst}`,type:'info'});
+    }
+    const runTime=p.actualBurst; // actual execution
+    gantt.push({name:p.name,start:time,end:time+runTime,color:p.color,pid:p.id,
+      predicted:p.predictedBurst.toFixed(1)});
+    time+=runTime; p.done=true;
+    // Update model with actual
+    predictor.predict(p.id, p.actualBurst, modelType, alpha);
+    const err=Math.abs(p.predictedBurst-p.actualBurst);
+    logs.push({t:time,msg:`${p.name} done. Error: ${err.toFixed(1)} | Acc: ${predictor.accuracy().toFixed(0)}%`,type:err<2?'ok':'warn'});
+    results.push({...p,wait:time-runTime-p.arrival,response:resMap[p.id]-p.arrival,
+      turnaround:time-p.arrival,completion:time,startTime:resMap[p.id]});
+  }
+
+  return {gantt,results,predictor,logs,
+    predictions: Object.fromEntries(ps.map(p=>[p.id,{name:p.name,predicted:p.predictedBurst,actual:p.actualBurst,color:p.color}]))
+  };
+}
+
+// ── Metrics ─────────────────────────────────────────────
+function calcMetrics(results) {
+  if (!results.length) return {wait:0,turnaround:0,response:0,cpuUtil:0,throughput:0};
+  const n=results.length;
+  const avgWait = results.reduce((s,r)=>s+Math.max(0,r.wait),0)/n;
+  const avgTurn = results.reduce((s,r)=>s+r.turnaround,0)/n;
+  const avgResp = results.reduce((s,r)=>s+Math.max(0,r.response),0)/n;
+  const totalTime = Math.max(...results.map(r=>r.completion));
+  const busyTime = results.reduce((s,r)=>s+r.burst,0);
+  const cpuUtil = totalTime>0 ? (busyTime/totalTime)*100 : 0;
+  const throughput = totalTime>0 ? n/totalTime : 0;
+  return {wait:avgWait,turnaround:avgTurn,response:avgResp,cpuUtil,throughput};
+}
+
+// ── Run Simulation ───────────────────────────────────────
+function runScheduler() {
+  if (!processes.length) { addLog('No processes to schedule!', 'warn'); return; }
+
+  const modelType = document.getElementById('mlModel').value;
+  const alpha = parseInt(document.getElementById('alphaSlider').value)/10;
+  const quantum = parseInt(document.getElementById('quantumSlider').value);
+
+  const btn = document.getElementById('runBtn');
+  btn.innerHTML='<span class="loader"></span> Running...';
+  btn.disabled=true;
+
+  setTimeout(()=>{
+    const mlResult = mlScheduler(processes, modelType, alpha);
+
+    // Run all selected algos for comparison
+    const algos = [];
+    if(document.getElementById('chkML').checked)   algos.push({name:'ML Predictive',result:mlResult,color:'var(--accent)'});
+    if(document.getElementById('chkFCFS').checked) algos.push({name:'FCFS',result:fcfs(processes),color:'var(--text2)'});
+    if(document.getElementById('chkSJF').checked)  algos.push({name:'SJF',result:sjf(processes),color:'var(--accent2)'});
+    if(document.getElementById('chkRR').checked)   algos.push({name:'Round Robin',result:roundRobin(processes,quantum),color:'var(--accent3)'});
+    if(document.getElementById('chkPrio').checked) algos.push({name:'Priority',result:prioritySched(processes),color:'var(--accent5)'});
+
+    simResults = {ml:mlResult, algos};
+
+    renderGantt(mlResult.gantt);
+    renderMetrics(calcMetrics(mlResult.results));
+    renderMLPredictions(mlResult);
+    renderComparison(algos);
+    renderProcTable(mlResult.results);
+    renderTrainLog(mlResult.logs);
+    updateHeader(mlResult, algos);
+
+    btn.innerHTML='▶ Run Simulation'; btn.disabled=false;
+    addLog(`Simulation complete. ${processes.length} processes scheduled.`, 'ok');
+  }, 120);
+}
+
+// ── Render Gantt ─────────────────────────────────────────
+function renderGantt(gantt) {
+  const wrap = document.getElementById('ganttWrap');
+  if (!gantt.length) { wrap.innerHTML='<div class="empty-state"><div class="icon">📊</div>No data</div>'; return; }
+
+  const totalTime = gantt[gantt.length-1].end;
+  const scale = Math.max(28, Math.min(80, 600/totalTime));
+
+  const bars = gantt.map(b=>{
+    const w = (b.end-b.start)*scale;
+    return `<div class="gantt-bar ${b.idle?'gantt-idle':''}"
+      style="width:${w}px;background:${b.idle?'var(--surface3)':b.color};flex-shrink:0;"
+      title="${b.name}: [${b.start}→${b.end}]${b.predicted?' pred:'+b.predicted:''}">
+      <span>${b.name}</span>
+      <span class="bar-time">${b.start}-${b.end}</span>
+    </div>`;
+  }).join('');
+
+  // Timeline ticks
+  const maxT = totalTime;
+  const step = Math.max(1, Math.round(maxT/12));
+  let ticks='';
+  for(let t=0;t<=maxT;t+=step){
+    ticks+=`<div class="gantt-tick" style="width:${step*scale}px">${t}</div>`;
+  }
+
+  wrap.innerHTML=`
+    <div class="gantt-wrap">
+      <div class="gantt-chart">${bars}</div>
+      <div class="gantt-timeline">${ticks}</div>
+    </div>
+    <div style="margin-top:10px;font-size:9px;color:var(--text3);letter-spacing:1px">
+      TIME UNITS →&nbsp;&nbsp;Total Span: ${totalTime}u | Processes: ${processes.length}
+    </div>`;
+}
+
+// ── Render Metrics ───────────────────────────────────────
+function renderMetrics(m) {
+  document.getElementById('mAvgWait').textContent = m.wait.toFixed(1);
+  document.getElementById('mAvgTurn').textContent = m.turnaround.toFixed(1);
+  document.getElementById('mAvgResp').textContent = m.response.toFixed(1);
+  document.getElementById('mCpuUtil').textContent = m.cpuUtil.toFixed(0)+'%';
+}
+
+// ── Render ML Predictions ────────────────────────────────
+function renderMLPredictions(mlResult) {
+  const grid = document.getElementById('mlPredGrid');
+  const preds = mlResult.predictions;
+  const maxBurst = Math.max(...Object.values(preds).map(p=>Math.max(p.actual,p.predicted)));
+
+  const predCard = `
+    <div class="ml-card" style="grid-column:1/-1">
+      <div class="ml-card-title">Predicted vs Actual Burst Times</div>
+      ${Object.values(preds).map(p=>{
+        const errPct = p.actual>0?Math.abs(p.predicted-p.actual)/p.actual*100:0;
+        return `<div class="ml-pred-row">
+          <div class="ml-pred-name" style="color:${p.color}">${p.name}</div>
+          <div style="flex:1">
+            <div style="display:flex;align-items:center;gap:6px;margin-bottom:3px">
+              <span style="font-size:8px;color:var(--text2);min-width:45px">Predicted</span>
+              <div class="ml-pred-bar-wrap">
+                <div class="ml-pred-bar" style="width:${(p.predicted/maxBurst*100).toFixed(0)}%;background:${p.color}88"></div>
+              </div>
+              <span class="ml-pred-val">${p.predicted.toFixed(1)}</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px">
+              <span style="font-size:8px;color:var(--text2);min-width:45px">Actual</span>
+              <div class="ml-pred-bar-wrap">
+                <div class="ml-pred-bar" style="width:${(p.actual/maxBurst*100).toFixed(0)}%;background:${p.color}"></div>
+              </div>
+              <span class="ml-pred-val">${p.actual}</span>
+            </div>
+          </div>
+          <div style="font-size:9px;color:${errPct<15?'var(--accent3)':errPct<30?'var(--accent2)':'var(--accent4)'};min-width:40px;text-align:right">
+            ${errPct.toFixed(0)}% err
+          </div>
+        </div>`;
+      }).join('')}
+    </div>
+    <div class="ml-card">
+      <div class="ml-card-title">Model Info</div>
+      <div style="font-size:10px;line-height:2;color:var(--text2)">
+        <div>Model: <span style="color:var(--accent)">${document.getElementById('mlModel').options[document.getElementById('mlModel').selectedIndex].text.split('(')[0].trim()}</span></div>
+        <div>Alpha: <span style="color:var(--accent2)">${document.getElementById('alphaSlider').value/10}</span></div>
+        <div>Accuracy: <span style="color:var(--accent3)">${mlResult.predictor.accuracy().toFixed(1)}%</span></div>
+        <div>Samples: <span style="color:var(--accent5)">${processes.reduce((s,p)=>s+p.history.length,0)}</span></div>
+      </div>
+    </div>
+    <div class="ml-card">
+      <div class="ml-card-title">Prediction Errors (MAE)</div>
+      ${Object.entries(mlResult.predictor.errors).map(([pid,err])=>{
+        const p=processes.find(x=>x.id==pid);
+        if(!p) return '';
+        return `<div class="ml-pred-row">
+          <div class="ml-pred-name" style="color:${p.color};font-size:9px">${p.name}</div>
+          <div class="ml-pred-bar-wrap" style="flex:1">
+            <div class="ml-pred-bar" style="width:${Math.min(100,err*10)}%;background:${err<1?'var(--accent3)':err<3?'var(--accent2)':'var(--accent4)'}"></div>
+          </div>
+          <span style="font-size:9px;color:var(--text2);min-width:32px;text-align:right">${err.toFixed(2)}</span>
+        </div>`;
+      }).join('')}
+    </div>`;
+
+  grid.innerHTML = predCard;
+}
+
+// ── Render Comparison ────────────────────────────────────
+function renderComparison(algos) {
+  const el = document.getElementById('compareContent');
+  if (!algos.length) { el.innerHTML='<div class="empty-state"><div class="icon">⚖️</div>Select algorithms</div>'; return; }
+
+  const metrics = algos.map(a=>({name:a.name,color:a.color,...calcMetrics(a.result.results)}));
+  const bestWait = Math.min(...metrics.map(m=>m.wait));
+  const bestTurn = Math.min(...metrics.map(m=>m.turnaround));
+  const bestResp = Math.min(...metrics.map(m=>m.response));
+  const bestUtil = Math.max(...metrics.map(m=>m.cpuUtil));
+
+  const rows = metrics.map(m=>{
+    const isML = m.name==='ML Predictive';
+    return `<tr>
+      <td><span style="color:${m.color};font-weight:700">${m.name}</span>${isML?'<span style="font-size:8px;color:var(--accent);margin-left:6px">★ ML</span>':''}</td>
+      <td class="${m.wait===bestWait?'best':m.wait>bestWait*1.5?'worst':''}">${m.wait.toFixed(2)}</td>
+      <td class="${m.turnaround===bestTurn?'best':m.turnaround>bestTurn*1.5?'worst':''}">${m.turnaround.toFixed(2)}</td>
+      <td class="${m.response===bestResp?'best':m.response>bestResp*1.5?'worst':''}">${m.response.toFixed(2)}</td>
+      <td class="${m.cpuUtil===bestUtil?'best':''}">${m.cpuUtil.toFixed(1)}%</td>
+      <td>${m.throughput.toFixed(3)}</td>
+    </tr>`;
+  }).join('');
+
+  // Improvement over FCFS
+  const fcfsM = metrics.find(m=>m.name==='FCFS');
+  const mlM   = metrics.find(m=>m.name==='ML Predictive');
+  let impHtml='';
+  if(fcfsM && mlM) {
+    const waitImp = fcfsM.wait>0?((fcfsM.wait-mlM.wait)/fcfsM.wait*100):0;
+    const respImp = fcfsM.response>0?((fcfsM.response-mlM.response)/fcfsM.response*100):0;
+    impHtml=`<div style="margin-top:14px;padding:12px;background:rgba(99,179,237,0.06);border:1px solid var(--border);border-radius:8px;font-size:10px;line-height:2">
+      <div style="font-size:9px;letter-spacing:2px;text-transform:uppercase;color:var(--accent);margin-bottom:6px">ML vs FCFS Improvement</div>
+      <div>Wait Time: <span style="color:${waitImp>0?'var(--accent3)':'var(--accent4)'}">${waitImp>0?'↓':'↑'}${Math.abs(waitImp).toFixed(1)}%</span></div>
+      <div>Response Time: <span style="color:${respImp>0?'var(--accent3)':'var(--accent4)'}">${respImp>0?'↓':'↑'}${Math.abs(respImp).toFixed(1)}%</span></div>
+    </div>`;
+  }
+
+  el.innerHTML=`
+    <table class="compare-table">
+      <thead><tr>
+        <th>Algorithm</th><th>Avg Wait</th><th>Avg Turnaround</th>
+        <th>Avg Response</th><th>CPU Util</th><th>Throughput</th>
+      </tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    <div style="margin-top:8px;font-size:9px;color:var(--text3)">
+      <span style="color:var(--accent3)">■</span> Best &nbsp;
+      <span style="color:var(--accent4)">■</span> Worst &nbsp;
+      Lower wait/turnaround/response = better
+    </div>
+    ${impHtml}`;
+}
+
+// ── Render Process Table ─────────────────────────────────
+function renderProcTable(results) {
+  const el = document.getElementById('procTableWrap');
+  if (!results.length) { el.innerHTML=''; return; }
+  const rows = results.map(r=>`
+    <tr>
+      <td><span style="color:${r.color};font-weight:700">${r.name}</span></td>
+      <td>${r.arrival}</td>
+      <td>${r.burst}</td>
+      <td>${r.predictedBurst?.toFixed(1)||'—'}</td>
+      <td>${r.startTime}</td>
+      <td>${r.completion}</td>
+      <td>${Math.max(0,r.wait).toFixed(1)}</td>
+      <td>${r.turnaround.toFixed(1)}</td>
+      <td>${Math.max(0,r.response).toFixed(1)}</td>
+    </tr>`).join('');
+  el.innerHTML=`
+    <table class="proc-table">
+      <thead><tr>
+        <th>Process</th><th>Arrival</th><th>Burst</th><th>Predicted</th>
+        <th>Start</th><th>Finish</th><th>Wait</th><th>Turnaround</th><th>Response</th>
+      </tr></thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+}
+
+// ── Training Log ─────────────────────────────────────────
+function renderTrainLog(logs) {
+  const el = document.getElementById('trainLog');
+  el.innerHTML = logs.map(l=>`
+    <div class="log-line">
+      <span class="ts">[${String(l.t).padStart(2,'0')}:${Math.floor(Math.random()*60).toString().padStart(2,'0')}]</span>
+      <span class="msg-${l.type}"> ${l.msg}</span>
+    </div>`).join('');
+  el.scrollTop = el.scrollHeight;
+}
+
+function addLog(msg, type='info') {
+  const el = document.getElementById('trainLog');
+  const now = new Date();
+  const ts = `${now.getHours().toString().padStart(2,'0')}:${now.getMinutes().toString().padStart(2,'0')}`;
+  el.innerHTML += `<div class="log-line"><span class="ts">[${ts}]</span> <span class="msg-${type}"> ${msg}</span></div>`;
+  el.scrollTop = el.scrollHeight;
+}
+
+// ── Update Header ────────────────────────────────────────
+function updateHeader(mlResult, algos) {
+  const m = calcMetrics(mlResult.results);
+  document.getElementById('hThroughput').textContent = m.throughput.toFixed(2)+'/u';
+  document.getElementById('hEfficiency').textContent = m.cpuUtil.toFixed(0)+'%';
+  document.getElementById('hMLAcc').textContent = mlResult.predictor.accuracy().toFixed(0)+'%';
+}
+
+// ── Tabs ─────────────────────────────────────────────────
+function switchTab(name, btn) {
+  document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+  document.querySelectorAll('.tab-content').forEach(t=>t.classList.remove('active'));
+  btn.classList.add('active');
+  document.getElementById('tab-'+name).classList.add('active');
+}
+
+// ── Reset ────────────────────────────────────────────────
+function resetAll() {
+  processes = []; procCounter = 1;
+  renderProcList();
+  document.getElementById('ganttWrap').innerHTML='<div class="empty-state"><div class="icon">📊</div>Add processes and run simulation</div>';
+  document.getElementById('mlPredGrid').innerHTML='<div class="empty-state" style="grid-column:1/-1"><div class="icon">🤖</div>Run simulation to see ML predictions</div>';
+  document.getElementById('compareContent').innerHTML='<div class="empty-state"><div class="icon">⚖️</div>Run simulation to compare algorithms</div>';
+  document.getElementById('procTableWrap').innerHTML='<div class="empty-state"><div class="icon">📋</div>Run simulation to see process details</div>';
+  ['mAvgWait','mAvgTurn','mAvgResp','mCpuUtil','hThroughput','hEfficiency','hMLAcc'].forEach(id=>document.getElementById(id).textContent='—');
+  document.getElementById('trainLog').innerHTML=`<div class="log-line"><span class="ts">[00:00]</span> <span class="msg-info"> System reset. Ready.</span></div>`;
+  addLog('All processes cleared. Ready for new simulation.','info');
+}
+
+// ── Init with sample processes ────────────────────────────
+(function init(){
+  const samples=[
+    {name:'P1',burst:8,arrival:0,priority:3,type:'cpu'},
+    {name:'P2',burst:4,arrival:1,priority:7,type:'io'},
+    {name:'P3',burst:9,arrival:2,priority:2,type:'mixed'},
+    {name:'P4',burst:5,arrival:3,priority:8,type:'realtime'},
+    {name:'P5',burst:6,arrival:4,priority:5,type:'cpu'},
+  ];
+  samples.forEach(s=>{
+    processes.push({id:procCounter++,...s,color:COLORS[processes.length],history:generateHistory(s.burst,s.type)});
+  });
+  renderProcList();
+  addLog('5 sample processes loaded. Click "Run Simulation" to start.','ok');
+})();
+</script>
+</body>
+</html>
